@@ -1,0 +1,363 @@
+"""Дополнительные тесты для покрытия."""
+
+import logging
+
+
+from calculator import calculator
+
+
+def test_verbose_mode_with_logging(caplog):
+    """Тестирование verbose режима с логированием."""
+    caplog.set_level(logging.DEBUG)
+
+    result = calculator("2+3*4", verbose=True)
+    assert result == 14
+
+    # Проверяем, что логи были записаны
+    assert len(caplog.records) >= 2
+
+    # Проверяем структуру логов
+    log_messages = [record.getMessage() for record in caplog.records]
+    assert any("step=1 op=*" in msg for msg in log_messages)
+    assert any("step=2 op=+" in msg for msg in log_messages)
+
+
+def test_verbose_off(caplog):
+    """Тестирование что verbose=False не логирует."""
+    caplog.set_level(logging.DEBUG)
+
+    calculator("2+3", verbose=False)
+    assert len(caplog.records) == 0
+
+
+def test_advanced_operations():
+    """Тестирование продвинутых операций."""
+    # Проверка работы с разными типами чисел
+    assert calculator("1.5e3") == 1500.0
+    assert calculator("1_000") == 1000
+
+    # Проверка составных выражений
+    assert calculator("(2+3)*(4+5)") == 45
+
+    # Проверка отрицательных чисел
+    assert calculator("-5 + -3") == -8
+
+    # Проверка вложенных функций
+    assert calculator("sqrt(abs(-16))") == 4.0
+
+
+def test_power_edge_cases():
+    """Тестирование граничных случаев степени."""
+    assert calculator("2**-1") == 0.5
+    assert calculator("(-2)**2") == 4
+    assert calculator("0**0") == 1
+
+
+def test_percent_edge_cases():
+    """Тестирование граничных случаев процента."""
+    assert calculator("100% + 100%") == 2.0
+    assert calculator("(1+2)%") == 0.03
+
+
+def test_assignment_chain():
+    """Тестирование цепочки присваиваний."""
+    result = calculator("x = 5; y = x + 2; y * 2")
+    assert result == 14
+
+
+def test_assignment_overwrite():
+    """Тестирование перезаписи переменной."""
+    result = calculator("x = 5; x = 10; x + 2")
+    assert result == 12
+
+
+def test_unary_operators():
+    """Тестирование унарных операторов."""
+    assert calculator("+-5") == -5
+    assert calculator("-+5") == -5
+    assert calculator("---5") == -5
+
+
+def test_factorial_edge_cases():
+    """Тестирование граничных случаев факториала."""
+    assert calculator("factorial(0)") == 1
+    assert calculator("factorial(1)") == 1
+    assert calculator("factorial(2)") == 2
+
+"""Тесты базовых операций."""
+
+import pytest
+
+from calculator import calculator
+
+
+@pytest.mark.parametrize(
+    "expression,expected",
+    [
+        ("2+3", 5),
+        ("10-4", 6),
+        ("6*7", 42),
+        ("15/3", 5),
+        ("15/4", 3.75),
+        ("17%5", 2),
+        ("17//5", 3),
+        ("50%", 0.5),
+        ("200*10%", 20.0),
+        ("(100+50)%", 1.5),
+        ("2+3*4", 14),
+        ("(2+3)*4", 20),
+        ("10-2*3", 4),
+        ("100/10/2", 5.0),
+    ],
+)
+def test_basic_operations(expression, expected):
+    result = calculator(expression)
+    if isinstance(expected, float):
+        assert result == pytest.approx(expected, rel=1e-9)
+    else:
+        assert result == expected
+
+"""Тесты граничных случаев."""
+
+import pytest
+
+from calculator import EvaluationError, ParseError, TokenizeError, calculator
+
+
+def test_empty_expression():
+    with pytest.raises(ValueError, match="empty expression"):
+        calculator("")
+    with pytest.raises(ValueError, match="empty expression"):
+        calculator("   ")
+
+
+def test_invalid_character():
+    with pytest.raises(TokenizeError):
+        calculator("2 @ 3")
+
+
+def test_division_by_zero():
+    with pytest.raises(ZeroDivisionError):
+        calculator("10/0")
+    with pytest.raises(ZeroDivisionError):
+        calculator("10//0")
+
+
+def test_unbalanced_parentheses():
+    # Незакрытая скобка
+    with pytest.raises(ParseError):
+        calculator("(2+3")
+    # Лишняя закрывающая скобка
+    with pytest.raises(ParseError):
+        calculator("(2+3))")
+    # Незакрытая скобка с функцией
+    with pytest.raises(ParseError):
+        calculator("sqrt(16")
+    # Лишняя закрывающая скобка с функцией
+    with pytest.raises(ParseError):
+        calculator("sqrt(16))")
+
+
+def test_unknown_variable():
+    with pytest.raises(EvaluationError, match="unknown variable 'z'"):
+        calculator("z + 1")
+
+
+def test_unknown_function():
+    with pytest.raises(EvaluationError):
+        calculator("foo(1)")
+
+
+def test_sqrt_negative():
+    with pytest.raises(EvaluationError):
+        calculator("sqrt(-1)")
+
+
+def test_whitespace_handling():
+    result = calculator("   2 + 3   ")
+    assert result == 5
+
+"""Дополнительные тесты для повышения покрытия кода."""
+
+import pytest
+
+from calculator import calculator, Calculator
+from calculator.exceptions import (
+    CalculatorError,
+    EvaluationError,
+    ParseError,
+    TokenizeError,
+)
+
+
+def test_calculator_class():
+    """Тестирование класса Calculator."""
+    calc = Calculator()
+    assert calc.evaluate("2+3") == 5
+
+    calc = Calculator(verbose=True)
+    assert calc.evaluate("2+3") == 5
+
+    calc = Calculator(precision=2)
+    assert calc.evaluate("10/3") == 3.33
+
+    calc = Calculator(angle_mode="deg")
+    assert calc.evaluate("sin(90)") == pytest.approx(1.0)
+
+
+def test_error_messages():
+    """Тестирование сообщений об ошибках."""
+    # Проверка TokenizeError с позицией
+    with pytest.raises(TokenizeError) as exc_info:
+        calculator("2 @ 3")
+    assert exc_info.value.position == 2
+
+    # Проверка ParseError с позицией
+    with pytest.raises(ParseError) as exc_info:
+        calculator("2 +")
+    assert exc_info.value.position is not None
+
+
+def test_parse_error_without_position():
+    """Тестирование ParseError без позиции."""
+    error = ParseError("test error")
+    assert error.position is None
+    assert str(error) == "test error"
+
+
+def test_evaluation_error():
+    """Тестирование EvaluationError."""
+    error = EvaluationError("test error")
+    assert str(error) == "test error"
+
+
+def test_calculator_error():
+    """Тестирование базового исключения."""
+    error = CalculatorError("test error")
+    assert str(error) == "test error"
+
+
+def test_negative_zero_normalization():
+    """Тестирование нормализации -0.0."""
+    result = calculator("-0.0")
+    assert result == 0
+    # Проверяем, что это целое число (int), а не float
+    assert isinstance(result, int)
+
+
+def test_large_factorial():
+    """Тестирование большого факториала."""
+    result = calculator("factorial(20)")
+    assert result == 2432902008176640000
+
+
+def test_precision_with_int_result():
+    """Тестирование precision с целым результатом."""
+    result = calculator("2+2", precision=2)
+    assert result == 4
+    assert isinstance(result, int)
+
+
+def test_angle_mode_default():
+    """Тестирование angle_mode по умолчанию."""
+    result = calculator("sin(0)")
+    assert result == 0.0
+
+
+def test_variables_with_float_values():
+    """Тестирование переменных с float значениями."""
+    result = calculator("x + y", variables={"x": 1.5, "y": 2.5})
+    assert result == 4.0
+
+
+def test_complex_expression():
+    """Тестирование сложного выражения."""
+    result = calculator("sin(pi/2) + cos(0) * 2")
+    assert result == pytest.approx(3.0, rel=1e-9)
+
+"""Тесты функций."""
+
+import pytest
+
+from calculator import calculator
+
+
+@pytest.mark.parametrize(
+    "expression,expected",
+    [
+        ("sqrt(16)", 4),
+        ("abs(-5)", 5),
+        ("pow(2, 10)", 1024),
+        ("min(3, 1, 2)", 1),
+        ("max(3, 1, 2)", 3),
+        ("floor(3.7)", 3),
+        ("ceil(3.2)", 4),
+        ("round(3.5)", 4),
+        ("log(e)", 1.0),
+        ("ln(e)", 1.0),
+        ("log10(1000)", 3.0),
+        ("exp(0)", 1.0),
+        ("factorial(0)", 1),
+        ("factorial(5)", 120),
+        ("factorial(10)", 3628800),
+    ],
+)
+def test_functions(expression, expected):
+    result = calculator(expression)
+    if isinstance(expected, float):
+        assert result == pytest.approx(expected, rel=1e-9)
+    else:
+        assert result == expected
+
+
+@pytest.mark.parametrize(
+    "expression,angle_mode,expected",
+    [
+        ("sin(0)", "rad", 0.0),
+        ("sin(pi/2)", "rad", 1.0),
+        ("sin(90)", "deg", 1.0),
+        ("cos(0)", "rad", 1.0),
+        ("cos(60)", "deg", 0.5),
+        ("tan(45)", "deg", 1.0),
+    ],
+)
+def test_trigonometry(expression, angle_mode, expected):
+    result = calculator(expression, angle_mode=angle_mode)
+    assert result == pytest.approx(expected, rel=1e-9)
+
+"""Тесты переменных."""
+
+import pytest
+
+from calculator import calculator
+
+
+@pytest.mark.parametrize(
+    "expression,variables,expected",
+    [
+        ("x + y", {"x": 10, "y": 5}, 15),
+        ("x * 2", {"x": 3.5}, 7.0),
+        ("x**2 + y**2", {"x": 3, "y": 4}, 25),
+        ("x = 2; x * 3", {}, 6),
+        ("a = 1; b = a + 2; a + b", {}, 4),
+    ],
+)
+def test_variables(expression, variables, expected):
+    result = calculator(expression, variables=variables)
+    if isinstance(expected, float):
+        assert result == pytest.approx(expected, rel=1e-9)
+    else:
+        assert result == expected
+
+tests/__init__.py
+
+"""Фикстуры для тестов."""
+
+import pytest
+
+from calculator import calculator
+
+
+@pytest.fixture
+def calc():
+    return calculator
