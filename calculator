@@ -1,0 +1,861 @@
+"""Калькулятор математических выражений."""
+
+from typing import Dict, Literal, Optional, Union
+
+from .core import evaluate_expression
+from .exceptions import CalculatorError, EvaluationError, ParseError, TokenizeError
+
+__version__ = "1.0.0"
+
+__all__ = [
+    "calculator",
+    "Calculator",
+    "CalculatorError",
+    "TokenizeError",
+    "ParseError",
+    "EvaluationError",
+]
+
+
+def calculator(
+    expression: str,
+    *,
+    verbose: bool = False,
+    variables: Optional[Dict[str, Union[float, int]]] = None,
+    precision: Optional[int] = None,
+    angle_mode: Literal["rad", "deg"] = "rad",
+) -> Union[int, float]:
+    """Вычисляет математическое выражение.
+
+    Args:
+        expression: строка с выражением
+        verbose: логировать шаги вычисления
+        variables: значения переменных
+        precision: количество знаков после запятой
+        angle_mode: режим углов ("rad" | "deg")
+
+    Returns:
+        int — если результат целочисленный, иначе float
+
+    Raises:
+        CalculatorError — ошибки вычисления
+        ZeroDivisionError — деление на ноль
+    """
+    return evaluate_expression(
+        expression=expression,
+        verbose=verbose,
+        variables=variables,
+        precision=precision,
+        angle_mode=angle_mode,
+    )
+
+
+class Calculator:
+    def __init__(
+        self,
+        *,
+        verbose: bool = False,
+        variables: Optional[Dict[str, Union[float, int]]] = None,
+        precision: Optional[int] = None,
+        angle_mode: Literal["rad", "deg"] = "rad",
+    ):
+        self.verbose = verbose
+        self.variables = variables or {}
+        self.precision = precision
+        self.angle_mode = angle_mode
+
+    def evaluate(self, expression: str) -> Union[int, float]:
+        return calculator(
+            expression,
+            verbose=self.verbose,
+            variables=self.variables,
+            precision=self.precision,
+            angle_mode=self.angle_mode,
+        )
+
+"""Узлы AST для математических выражений."""
+
+from typing import List, Optional
+
+
+class ASTNode:
+    """Базовый класс для узлов AST."""
+    def __init__(self, position: Optional[int] = None) -> None:
+        self.position = position
+
+
+class NumberNode(ASTNode):
+    """Узел для чисел."""
+    def __init__(self, value: float, position: Optional[int] = None) -> None:
+        super().__init__(position)
+        self.value = value
+
+
+class VariableNode(ASTNode):
+    """Узел для переменных."""
+    def __init__(self, name: str, position: Optional[int] = None) -> None:
+        super().__init__(position)
+        self.name = name
+
+
+class BinaryOpNode(ASTNode):
+    """Узел для бинарных операций."""
+    def __init__(
+        self,
+        left: ASTNode,
+        operator: str,
+        right: ASTNode,
+        position: Optional[int] = None
+    ) -> None:
+        super().__init__(position)
+        self.left = left
+        self.operator = operator
+        self.right = right
+
+
+class UnaryOpNode(ASTNode):
+    """Узел для унарных операций."""
+    def __init__(self, operator: str, operand: ASTNode, position: Optional[int] = None) -> None:
+        super().__init__(position)
+        self.operator = operator
+        self.operand = operand
+
+
+class PercentNode(ASTNode):
+    """Узел для унарного процента."""
+    def __init__(self, operand: ASTNode, position: Optional[int] = None) -> None:
+        super().__init__(position)
+        self.operand = operand
+
+
+class FunctionCallNode(ASTNode):
+    """Узел для вызова функции."""
+    def __init__(self, name: str, arguments: List[ASTNode], position: Optional[int] = None) -> None:
+        super().__init__(position)
+        self.name = name
+        self.arguments = arguments
+
+
+class AssignmentNode(ASTNode):
+    """Узел для присваивания."""
+    def __init__(self, variable: str, expression: ASTNode, position: Optional[int] = None) -> None:
+        super().__init__(position)
+        self.variable = variable
+        self.expression = expression
+
+
+class ProgramNode(ASTNode):
+    """Узел для программы (последовательность выражений)."""
+    def __init__(self, statements: List[ASTNode], position: Optional[int] = None) -> None:
+        super().__init__(position)
+        self.statements = statements
+
+"""Математические константы."""
+
+import math
+
+CONSTANTS = {
+    "pi": math.pi,
+    "e": math.e,
+    "tau": math.tau,
+    "inf": math.inf,
+}
+
+"""Оркестрация pipeline."""
+
+from typing import Dict, Literal, Optional, Union
+
+from .evaluator import Evaluator
+from .parser import Parser
+
+
+def evaluate_expression(
+    expression: str,
+    verbose: bool = False,
+    variables: Optional[Dict[str, Union[float, int]]] = None,
+    precision: Optional[int] = None,
+    angle_mode: Literal["rad", "deg"] = "rad",
+) -> Union[float, int]:
+    if not expression or not expression.strip():
+        raise ValueError("empty expression")
+
+    expression = expression.strip()
+
+    parser = Parser(expression)
+    ast = parser.parse()
+
+    evaluator = Evaluator(verbose=verbose, angle_mode=angle_mode)
+    result = evaluator.evaluate(ast, variables=variables, precision=precision)
+
+    if isinstance(result, float) and result == 0.0:
+        result = 0.0
+
+    return result
+
+"""Вычислитель AST."""
+
+import logging
+import math
+from typing import Dict, Optional, Union
+
+from .ast_nodes import (
+    ASTNode,
+    AssignmentNode,
+    BinaryOpNode,
+    FunctionCallNode,
+    NumberNode,
+    PercentNode,
+    ProgramNode,
+    UnaryOpNode,
+    VariableNode,
+)
+from .constants import CONSTANTS
+from .exceptions import EvaluationError
+from .functions import FUNCTIONS
+
+
+class Evaluator:
+    """Вычислитель AST."""
+
+    def __init__(self, verbose: bool = False, angle_mode: str = "rad") -> None:
+        self.verbose = verbose
+        self.angle_mode = angle_mode
+        self.logger = logging.getLogger("calculator.evaluator")
+        self.step = 0
+        self.local_context: Dict[str, float] = {}
+
+    def evaluate(
+        self,
+        node: ASTNode,
+        variables: Optional[Dict[str, Union[float, int]]] = None,
+        precision: Optional[int] = None,
+    ) -> Union[float, int]:
+        """Вычисление AST."""
+        self.local_context = {**CONSTANTS}
+        if variables:
+            self.local_context.update({k: float(v) for k, v in variables.items()})
+        self.step = 0
+
+        result = self._evaluate_node(node)
+
+        if precision is not None:
+            result = round(result, precision)
+
+        if isinstance(result, float) and result.is_integer():
+            result = int(result)
+
+        if isinstance(result, float) and result == 0.0:
+            result = 0.0
+
+        return result
+
+    def _evaluate_node(self, node: ASTNode) -> float:
+        """Вычисление узла AST."""
+        if isinstance(node, NumberNode):
+            return float(node.value)
+
+        if isinstance(node, VariableNode):
+            if node.name in self.local_context:
+                return float(self.local_context[node.name])
+            raise EvaluationError(f"unknown variable '{node.name}'")
+
+        if isinstance(node, UnaryOpNode):
+            operand = self._evaluate_node(node.operand)
+            if node.operator == '-':
+                return -operand
+            return operand
+
+        if isinstance(node, PercentNode):
+            operand = self._evaluate_node(node.operand)
+            return operand / 100.0
+
+        if isinstance(node, BinaryOpNode):
+            left = self._evaluate_node(node.left)
+            right = self._evaluate_node(node.right)
+
+            if node.operator == '+':
+                result = left + right
+            elif node.operator == '-':
+                result = left - right
+            elif node.operator == '*':
+                result = left * right
+            elif node.operator == '/':
+                if right == 0:
+                    raise ZeroDivisionError("division by zero")
+                result = left / right
+            elif node.operator == '//':
+                if right == 0:
+                    raise ZeroDivisionError("division by zero")
+                result = left // right
+            elif node.operator == '%':
+                if right == 0:
+                    raise ZeroDivisionError("division by zero")
+                result = left % right
+            elif node.operator == '**':
+                if left == 0 and right == 0:
+                    result = 1.0
+                else:
+                    result = left ** right
+            else:
+                raise EvaluationError(f"unknown operator '{node.operator}'")
+
+            if self.verbose:
+                self.step += 1
+                self.logger.debug(
+                    "step=%d op=%s operands=[%s, %s] result=%s",
+                    self.step, node.operator, left, right, result
+                )
+
+            return result
+
+        if isinstance(node, FunctionCallNode):
+            return self._evaluate_function(node)
+
+        if isinstance(node, AssignmentNode):
+            value = self._evaluate_node(node.expression)
+            self.local_context[node.variable] = value
+            return value
+
+        if isinstance(node, ProgramNode):
+            result = 0.0
+            for stmt in node.statements:
+                result = self._evaluate_node(stmt)
+            return result
+
+        raise EvaluationError(f"unknown AST node: {type(node)}")
+
+    def _evaluate_function(self, node: FunctionCallNode) -> float:
+        """Вычисление вызова функции."""
+        if node.name not in FUNCTIONS:
+            raise EvaluationError(f"unknown function '{node.name}'")
+
+        arity, func = FUNCTIONS[node.name]
+
+        if arity != -1 and len(node.arguments) != arity:
+            raise EvaluationError(
+                f"{node.name}() takes {arity} argument(s), got {len(node.arguments)}"
+            )
+
+        if arity == -1 and len(node.arguments) == 0:
+            raise EvaluationError(f"{node.name}() requires at least one argument")
+
+        args = [self._evaluate_node(arg) for arg in node.arguments]
+
+        if node.name in ('sin', 'cos', 'tan') and self.angle_mode == "deg":
+            args[0] = math.radians(args[0])
+
+        if node.name == 'sqrt' and args[0] < 0:
+            raise EvaluationError("cannot take sqrt of negative number")
+
+        if node.name in ('log', 'ln') and args[0] <= 0:
+            raise EvaluationError("logarithm argument must be positive")
+
+        if node.name == 'factorial':
+            if not isinstance(args[0], (int, float)) or not args[0].is_integer() or args[0] < 0:
+                raise EvaluationError("factorial requires non-negative integer")
+            args[0] = int(args[0])
+
+        try:
+            result = func(*args)
+        except Exception as e:
+            raise EvaluationError(f"error in {node.name}: {str(e)}")
+
+        if self.verbose:
+            self.step += 1
+            self.logger.debug(
+                "step=%d op=%s operands=%s result=%s",
+                self.step, node.name, args, result
+            )
+
+        return float(result)
+
+"""Иерархия исключений калькулятора."""
+
+from typing import Optional
+
+
+class CalculatorError(Exception):
+    """Базовое исключение калькулятора."""
+    pass
+
+
+class TokenizeError(CalculatorError):
+    """Ошибка токенизации."""
+    def __init__(self, message: str, position: int):
+        self.position = position
+        super().__init__(f"{message} at position {position}")
+
+
+class ParseError(CalculatorError):
+    """Синтаксическая ошибка."""
+    def __init__(self, message: str, position: Optional[int] = None):
+        self.position = position
+        if position is not None:
+            super().__init__(f"{message} at position {position}")
+        else:
+            super().__init__(message)
+
+
+class EvaluationError(CalculatorError):
+    """Ошибка вычисления."""
+    pass
+
+"""Реестр математических функций."""
+
+import math
+from typing import Callable, Dict, Tuple
+
+FunctionInfo = Tuple[int, Callable[..., float]]
+
+
+def _factorial(n: float) -> float:
+    """Вычисление факториала с проверками."""
+    if not isinstance(n, int) or n < 0:
+        raise ValueError("factorial requires non-negative integer")
+    return float(math.factorial(int(n)))
+
+
+FUNCTIONS: Dict[str, FunctionInfo] = {
+    "sqrt": (1, math.sqrt),
+    "abs": (1, abs),
+    "pow": (2, math.pow),
+    "min": (-1, min),
+    "max": (-1, max),
+    "floor": (1, math.floor),
+    "ceil": (1, math.ceil),
+    "round": (1, round),
+    "log": (1, math.log),
+    "ln": (1, math.log),
+    "log10": (1, math.log10),
+    "exp": (1, math.exp),
+    "sin": (1, math.sin),
+    "cos": (1, math.cos),
+    "tan": (1, math.tan),
+    "factorial": (1, _factorial),
+}
+
+"""Парсер с рекурсивным спуском."""
+
+from typing import List, Optional
+
+from .ast_nodes import (
+    ASTNode,
+    AssignmentNode,
+    BinaryOpNode,
+    FunctionCallNode,
+    NumberNode,
+    PercentNode,
+    ProgramNode,
+    UnaryOpNode,
+    VariableNode,
+)
+from .exceptions import ParseError
+from .tokenizer import Lexer, Token, TokenType
+
+
+class Parser:
+    """Парсер с рекурсивным спуском."""
+
+    def __init__(self, expression: str) -> None:
+        self.lexer = Lexer(expression)
+        self.tokens: List[Token] = self.lexer.tokenize()
+        self.pos: int = 0
+        self.current_token: Optional[Token] = self.tokens[0] if self.tokens else None
+        self._paren_count: int = 0
+
+    def parse(self) -> ProgramNode:
+        """Разбор программы."""
+        statements: List[ASTNode] = []
+
+        while self.current_token and self.current_token.type != TokenType.EOF:
+            if (
+                self.current_token.type == TokenType.IDENTIFIER
+                and self._peek_next() == TokenType.ASSIGN
+            ):
+                statements.append(self._parse_assignment())
+            else:
+                statements.append(self._parse_expression())
+
+            if self.current_token and self.current_token.type == TokenType.SEMICOLON:
+                self._consume(TokenType.SEMICOLON)
+            else:
+                break
+
+        if self._paren_count != 0:
+            raise ParseError("unbalanced parentheses", 0)
+
+        if self.current_token and self.current_token.type == TokenType.RPAREN:
+            raise ParseError("unbalanced parentheses", self.current_token.position)
+
+        return ProgramNode(statements)
+
+    def _parse_expression(self) -> ASTNode:
+        """Разбор выражения (сложение/вычитание)."""
+        node = self._parse_term()
+
+        while self.current_token and self.current_token.type == TokenType.OPERATOR:
+            if self.current_token.value in ('+', '-'):
+                op: str = self.current_token.value
+                pos: int = self.current_token.position
+                self._advance()
+                right: ASTNode = self._parse_term()
+                node = BinaryOpNode(left=node, operator=op, right=right, position=pos)
+            else:
+                break
+
+        return node
+
+    def _parse_term(self) -> ASTNode:
+        """Разбор терма (умножение/деление/остаток)."""
+        node = self._parse_factor()
+
+        while self.current_token and self.current_token.type == TokenType.OPERATOR:
+            if self.current_token.value in ('*', '/', '//', '%'):
+                op = self.current_token.value
+                pos = self.current_token.position
+                self._advance()
+                right = self._parse_factor()
+                node = BinaryOpNode(left=node, operator=op, right=right, position=pos)
+            else:
+                break
+
+        return node
+
+    def _parse_factor(self) -> ASTNode:
+        """Разбор фактора (степень)."""
+        node = self._parse_unary()
+
+        while self.current_token and self.current_token.type == TokenType.OPERATOR:
+            if self.current_token.value == '**':
+                pos = self.current_token.position
+                self._advance()
+                right = self._parse_factor()
+                node = BinaryOpNode(left=node, operator='**', right=right, position=pos)
+            else:
+                break
+
+        return node
+
+    def _parse_unary(self) -> ASTNode:
+        """Разбор унарных операторов."""
+        if self.current_token and self.current_token.type == TokenType.OPERATOR:
+            if self.current_token.value in ('+', '-'):
+                op = self.current_token.value
+                pos = self.current_token.position
+                self._advance()
+                operand = self._parse_unary()
+                return UnaryOpNode(operator=op, operand=operand, position=pos)
+
+        return self._parse_postfix()
+
+    def _parse_postfix(self) -> ASTNode:
+        """Разбор постфиксных операторов (унарный процент)."""
+        node = self._parse_primary()
+
+        if self.current_token and self.current_token.type == TokenType.PERCENT_SUFFIX:
+            pos = self.current_token.position
+            self._advance()
+            node = PercentNode(operand=node, position=pos)
+
+        return node
+
+    def _parse_primary(self) -> ASTNode:
+        """Разбор первичных конструкций."""
+        if not self.current_token:
+            raise ParseError("unexpected end of expression", 0)
+
+        token = self.current_token
+
+        if token.type == TokenType.NUMBER:
+            self._advance()
+            return NumberNode(value=float(token.value), position=token.position)
+
+        if token.type == TokenType.IDENTIFIER:
+            if (
+                self.pos + 1 < len(self.tokens)
+                and self.tokens[self.pos + 1].type == TokenType.LPAREN
+            ):
+                return self._parse_function_call()
+            else:
+                self._advance()
+                return VariableNode(name=str(token.value), position=token.position)
+
+        if token.type == TokenType.LPAREN:
+            self._paren_count += 1
+            self._advance()
+            node = self._parse_expression()
+            self._consume(TokenType.RPAREN)
+            self._paren_count -= 1
+            return node
+
+        raise ParseError(f"unexpected token '{token.value}'", token.position)
+
+    def _parse_function_call(self) -> FunctionCallNode:
+        """Разбор вызова функции."""
+        name_token = self._consume(TokenType.IDENTIFIER)
+        name = str(name_token.value)
+        pos = name_token.position
+
+        self._consume(TokenType.LPAREN)
+        self._paren_count += 1
+
+        args: List[ASTNode] = []
+        if self.current_token and self.current_token.type != TokenType.RPAREN:
+            args.append(self._parse_expression())
+            while self.current_token and self.current_token.type == TokenType.COMMA:
+                self._consume(TokenType.COMMA)
+                args.append(self._parse_expression())
+
+        self._consume(TokenType.RPAREN)
+        self._paren_count -= 1
+
+        return FunctionCallNode(name=name, arguments=args, position=pos)
+
+    def _parse_assignment(self) -> AssignmentNode:
+        """Разбор присваивания."""
+        var_token = self._consume(TokenType.IDENTIFIER)
+        var_name = str(var_token.value)
+        pos = var_token.position
+
+        self._consume(TokenType.ASSIGN)
+
+        expr = self._parse_expression()
+
+        return AssignmentNode(variable=var_name, expression=expr, position=pos)
+
+    def _peek_next(self) -> Optional[TokenType]:
+        """Просмотр следующего токена без продвижения."""
+        if self.pos + 1 < len(self.tokens):
+            return self.tokens[self.pos + 1].type
+        return None
+
+    def _advance(self) -> None:
+        """Продвижение к следующему токену."""
+        self.pos += 1
+        if self.pos < len(self.tokens):
+            self.current_token = self.tokens[self.pos]
+        else:
+            self.current_token = None
+
+    def _consume(self, expected_type: TokenType) -> Token:
+        """Потребление токена ожидаемого типа."""
+        if not self.current_token:
+            raise ParseError(f"expected {expected_type.name}, got EOF", 0)
+
+        if self.current_token.type != expected_type:
+            raise ParseError(
+                f"expected {expected_type.name}, got {self.current_token.type.name}",
+                self.current_token.position
+            )
+
+        token = self.current_token
+        self._advance()
+        return token
+
+"""Лексер для математических выражений."""
+
+from dataclasses import dataclass
+from enum import Enum, auto
+from typing import List, Union
+
+from .exceptions import TokenizeError
+
+
+class TokenType(Enum):
+    """Типы токенов."""
+    NUMBER = auto()
+    IDENTIFIER = auto()
+    OPERATOR = auto()
+    LPAREN = auto()
+    RPAREN = auto()
+    COMMA = auto()
+    SEMICOLON = auto()
+    ASSIGN = auto()
+    PERCENT_SUFFIX = auto()
+    EOF = auto()
+
+
+@dataclass
+class Token:
+    """Токен с позицией в строке."""
+    type: TokenType
+    value: Union[str, float]
+    position: int
+
+
+class Lexer:
+    """Лексер для разбора математических выражений."""
+
+    def __init__(self, expression: str):
+        self.expression = expression
+        self.pos = 0
+        self.length = len(expression)
+        self.tokens: List[Token] = []
+
+    def tokenize(self) -> List[Token]:
+        """Разбить выражение на токены."""
+        self.tokens = []
+
+        while self.pos < self.length:
+            ch = self.expression[self.pos]
+
+            # Пропускаем пробелы
+            if ch.isspace():
+                self.pos += 1
+                continue
+
+            # Числа (включая научную нотацию)
+            if ch.isdigit() or (ch == '.' and self._is_number_start()):
+                self._tokenize_number()
+                continue
+
+            # Идентификаторы
+            if ch.isalpha() or ch == '_':
+                self._tokenize_identifier()
+                continue
+
+            # Операторы и специальные символы
+            if ch == '=':
+                self.tokens.append(Token(TokenType.ASSIGN, '=', self.pos))
+                self.pos += 1
+                continue
+
+            if ch == ';':
+                self.tokens.append(Token(TokenType.SEMICOLON, ';', self.pos))
+                self.pos += 1
+                continue
+
+            if ch == ',':
+                self.tokens.append(Token(TokenType.COMMA, ',', self.pos))
+                self.pos += 1
+                continue
+
+            if ch == '(':
+                self.tokens.append(Token(TokenType.LPAREN, '(', self.pos))
+                self.pos += 1
+                continue
+
+            if ch == ')':
+                self.tokens.append(Token(TokenType.RPAREN, ')', self.pos))
+                self.pos += 1
+                continue
+
+            # Многосимвольные операторы
+            if ch in '*/%+-':
+                self._tokenize_operator()
+                continue
+
+            # Неизвестный символ
+            raise TokenizeError(f"unexpected character '{ch}'", self.pos)
+
+        self.tokens.append(Token(TokenType.EOF, '', self.pos))
+        return self.tokens
+
+    def _is_number_start(self) -> bool:
+        """Проверяет, начинается ли число с текущей позиции."""
+        next_pos = self.pos + 1
+        return next_pos < self.length and self.expression[next_pos].isdigit()
+
+    def _tokenize_number(self) -> None:
+        """Токенизация числа с поддержкой научной нотации и разделителей."""
+        start = self.pos
+        value_str = ""
+        has_dot = False
+        has_exp = False
+
+        while self.pos < self.length:
+            ch = self.expression[self.pos]
+
+            if ch.isdigit():
+                value_str += ch
+                self.pos += 1
+            elif ch == '.' and not has_dot and not has_exp:
+                has_dot = True
+                value_str += ch
+                self.pos += 1
+            elif ch == '_':
+                # Разделитель тысяч (PEP 515)
+                self.pos += 1
+                continue
+            elif ch in 'eE' and not has_exp:
+                has_exp = True
+                value_str += ch
+                self.pos += 1
+                # Проверяем знак экспоненты
+                if self.pos < self.length and self.expression[self.pos] in '+-':
+                    value_str += self.expression[self.pos]
+                    self.pos += 1
+            else:
+                break
+
+        # Проверка на . без цифр после
+        if value_str == '.' or value_str.endswith('.'):
+            raise TokenizeError("invalid number format", start)
+
+        try:
+            value = float(value_str)
+        except ValueError:
+            raise TokenizeError(f"invalid number '{value_str}'", start)
+
+        self.tokens.append(Token(TokenType.NUMBER, value, start))
+
+    def _tokenize_identifier(self) -> None:
+        """Токенизация идентификатора."""
+        start = self.pos
+        value = ""
+
+        while self.pos < self.length:
+            ch = self.expression[self.pos]
+            if ch.isalnum() or ch == '_':
+                value += ch
+                self.pos += 1
+            else:
+                break
+
+        self.tokens.append(Token(TokenType.IDENTIFIER, value, start))
+
+    def _tokenize_operator(self) -> None:
+        """Токенизация оператора."""
+        start = self.pos
+        ch = self.expression[self.pos]
+
+        # Двухсимвольные операторы
+        if ch == '*' and self.pos + 1 < self.length and self.expression[self.pos + 1] == '*':
+            self.tokens.append(Token(TokenType.OPERATOR, '**', start))
+            self.pos += 2
+            return
+
+        if ch == '/' and self.pos + 1 < self.length and self.expression[self.pos + 1] == '/':
+            self.tokens.append(Token(TokenType.OPERATOR, '//', start))
+            self.pos += 2
+            return
+
+        # Обработка % (бинарный или унарный)
+        if ch == '%':
+            # Если предыдущий токен - число или закрывающая скобка
+            if self.tokens and self.tokens[-1].type in (TokenType.NUMBER, TokenType.RPAREN):
+                # Проверяем, есть ли после % число (тогда это бинарный оператор)
+                next_pos = self.pos + 1
+                while next_pos < self.length and self.expression[next_pos].isspace():
+                    next_pos += 1
+                if next_pos < self.length and (
+                    self.expression[next_pos].isdigit() or self.expression[next_pos] == '('
+                ):
+                    # Это бинарный оператор %
+                    self.tokens.append(Token(TokenType.OPERATOR, '%', start))
+                    self.pos += 1
+                    return
+                else:
+                    # Это унарный процент
+                    self.tokens.append(Token(TokenType.PERCENT_SUFFIX, '%', start))
+                    self.pos += 1
+                    return
+            else:
+                # Это бинарный оператор %
+                self.tokens.append(Token(TokenType.OPERATOR, '%', start))
+                self.pos += 1
+                return
+
+        # Односимвольные операторы
+        self.tokens.append(Token(TokenType.OPERATOR, ch, start))
+        self.pos += 1
